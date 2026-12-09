@@ -6,6 +6,21 @@ const VF_PATH = "/apex/AlphaeonSDK";
 
 const PRACTICE_TARGETS = new Set(["locationName", "locationId"]);
 
+// Alphaeon location IDs are positive integers. The embed modal coerces
+// anything else with `Number(id) || 0`, and the API then rejects location 0
+// with a misleading "Partner does not have access to this location" 403, so
+// refuse to render rather than send a bad ID.
+const LOCATION_ID_PATTERN = /^[1-9]\d*$/;
+
+const MISSING_LOCATION_MESSAGE =
+  "No Alphaeon location ID is configured for this record.";
+
+function normalizeLocationId(raw) {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  return s === "" ? null : s;
+}
+
 // Salesforce IDs encode their SObject in the first three characters; this map
 // lets the LWC auto-detect the placement's type so admins don't have to keep
 // the SObject Type property in sync with the record page they drop onto.
@@ -88,9 +103,11 @@ export default class AlphaeonSDKIframe extends LightningElement {
   environmentLabel;
   notConfigured = false;
   overlayActive = false;
+  locationMissing = false;
 
   _recordId;
   _mappings = [];
+  _defaultLocationId = null;
   _accountFields = [];
   _vfOrigin = null;
   _pendingPayload = null;
@@ -133,6 +150,7 @@ export default class AlphaeonSDKIframe extends LightningElement {
       ).toLowerCase();
       this.notConfigured = !data.configured;
       this._mappings = data.mappings || [];
+      this._defaultLocationId = normalizeLocationId(data.defaultLocationId);
       this._rebuildFieldList();
     } else if (error) {
       this.environmentLabel = (this.environmentOverride || "").toLowerCase();
@@ -192,6 +210,16 @@ export default class AlphaeonSDKIframe extends LightningElement {
     return this.notConfigured === true;
   }
 
+  get missingLocationMessage() {
+    return MISSING_LOCATION_MESSAGE;
+  }
+
+  /** The SDK iframe is only mounted while we have a usable location ID; a
+   *  record without one tears it down so no stale registration survives. */
+  get showFrame() {
+    return !this.locationMissing;
+  }
+
   // --- Messaging -------------------------------------------------------------
   handleMessage(event) {
     const msg = event && event.data;
@@ -242,6 +270,13 @@ export default class AlphaeonSDKIframe extends LightningElement {
     if (!payload) {
       return;
     }
+    if (!LOCATION_ID_PATTERN.test(payload.practiceData.locationId || "")) {
+      this.locationMissing = true;
+      this.overlayActive = false;
+      this._pendingPayload = null;
+      return;
+    }
+    this.locationMissing = false;
     const frame = this.template.querySelector("iframe");
     if (frame && frame.contentWindow && this._vfOrigin) {
       frame.contentWindow.postMessage(
@@ -281,6 +316,18 @@ export default class AlphaeonSDKIframe extends LightningElement {
       if (bucket[target] == null || bucket[target] === "") {
         bucket[target] = value;
       }
+    }
+
+    // A mapped value always wins, even a malformed one: silently swapping in
+    // the default could attribute the patient to the wrong practice. The
+    // default only covers records with no mapped locationId at all.
+    const mappedLocationId = normalizeLocationId(practiceData.locationId);
+    if (mappedLocationId != null) {
+      practiceData.locationId = mappedLocationId;
+    } else if (this._defaultLocationId != null) {
+      practiceData.locationId = this._defaultLocationId;
+    } else {
+      delete practiceData.locationId;
     }
 
     return {

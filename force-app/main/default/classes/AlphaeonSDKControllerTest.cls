@@ -82,6 +82,11 @@ private class AlphaeonSDKControllerTest {
       view.mappings != null && view.mappings.isEmpty(),
       'Unknown config should yield empty mappings, not null'
     );
+    System.assertEquals(
+      null,
+      view.defaultLocationId,
+      'Unknown config should yield no default location id'
+    );
   }
 
   @IsTest

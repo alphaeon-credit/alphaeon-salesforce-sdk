@@ -69,7 +69,12 @@ public with sharing class AlphaeonSDKController {
 
   private static Alphaeon_Config__mdt loadConfig(String devName) {
     List<Alphaeon_Config__mdt> rows = [
-      SELECT Client_Id__c, Client_Key__c, Environment__c, Base_Url__c
+      SELECT
+        Client_Id__c,
+        Client_Key__c,
+        Environment__c,
+        Base_Url__c,
+        Default_Location_Id__c
       FROM Alphaeon_Config__mdt
       WHERE DeveloperName = :devName
       LIMIT 1
@@ -94,6 +99,9 @@ public with sharing class AlphaeonSDKController {
         ? cfg.Environment__c.toLowerCase()
         : DEFAULT_ENV;
       view.configured = String.isNotBlank(cfg.Client_Id__c);
+      view.defaultLocationId = String.isNotBlank(cfg.Default_Location_Id__c)
+        ? cfg.Default_Location_Id__c.trim()
+        : null;
     } else {
       view.environment = DEFAULT_ENV;
       view.configured = false;
@@ -133,6 +141,10 @@ public with sharing class AlphaeonSDKController {
     public String environment;
     @AuraEnabled
     public Boolean configured;
+    // Fallback practiceData.locationId when a record has no mapped value.
+    // Validated (numeric) by the LWC, which refuses to render without one.
+    @AuraEnabled
+    public String defaultLocationId;
     @AuraEnabled
     public List<FieldMapping> mappings;
   }

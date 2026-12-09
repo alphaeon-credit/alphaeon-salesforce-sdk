@@ -22,13 +22,24 @@
         </div>
       </template>
 
-      <iframe
-        title="Alphaeon SDK"
-        src={iframeSrc}
-        style={frameStyle}
-        allow="payment; clipboard-write"
-        scrolling="no"
-      ></iframe>
+      <template lwc:if={locationMissing}>
+        <div
+          class="slds-text-color_error slds-text-body_small slds-p-bottom_x-small"
+          data-id="missing-location"
+        >
+          {missingLocationMessage}
+        </div>
+      </template>
+
+      <template lwc:if={showFrame}>
+        <iframe
+          title="Alphaeon SDK"
+          src={iframeSrc}
+          style={frameStyle}
+          allow="payment; clipboard-write"
+          scrolling="no"
+        ></iframe>
+      </template>
     </div>
   </lightning-card>
 </template>

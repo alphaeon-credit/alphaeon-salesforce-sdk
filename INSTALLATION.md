@@ -48,16 +48,16 @@ sf project deploy start --source-dir force-app --target-org alphaeon-sandbox
 
 This deploys the following components:
 
-| Type             | Name                                          | Purpose                                                              |
-| ---------------- | --------------------------------------------- | -------------------------------------------------------------------- |
-| CustomObject     | `Alphaeon_Config__mdt` (+ 4 fields)           | Custom metadata type that holds Client Id, Client Key, env, base URL |
-| CustomObject     | `Alphaeon_Field_Mapping__mdt` (+ 6 fields)    | Custom metadata type that maps SObject fields to SDK properties      |
-| CustomMetadata   | `Alphaeon_Config.Default`                     | The default config record (placeholders until step 4)                |
-| CustomMetadata   | `Alphaeon_Field_Mapping.Default_*` (×10)      | Seed mappings for Account and Contact (see step 4c)                  |
-| ApexClass        | `AlphaeonSDKController` (+ `…Test`)           | Visualforce controller and its test                                  |
-| ApexPage         | `AlphaeonSDK`                                 | Visualforce page that hosts the Alphaeon JS SDK script               |
-| LightningComponentBundle | `alphaeonSDKIframe`                  | The Lightning Web Component placed on record pages                   |
-| CspTrustedSite   | `Alphaeon_Sandbox`, `Alphaeon_Production`     | Allows the browser to load `*.alphaeontest.com` / `*.alphaeon.com`   |
+| Type                     | Name                                       | Purpose                                                                      |
+| ------------------------ | ------------------------------------------ | ---------------------------------------------------------------------------- |
+| CustomObject             | `Alphaeon_Config__mdt` (+ 5 fields)        | Custom metadata type that holds credentials, env, base URL, default location |
+| CustomObject             | `Alphaeon_Field_Mapping__mdt` (+ 6 fields) | Custom metadata type that maps SObject fields to SDK properties              |
+| CustomMetadata           | `Alphaeon_Config.Default`                  | The default config record (placeholders until step 4)                        |
+| CustomMetadata           | `Alphaeon_Field_Mapping.Default_*` (×10)   | Seed mappings for Account and Contact (see step 4c)                          |
+| ApexClass                | `AlphaeonSDKController` (+ `…Test`)        | Visualforce controller and its test                                          |
+| ApexPage                 | `AlphaeonSDK`                              | Visualforce page that hosts the Alphaeon JS SDK script                       |
+| LightningComponentBundle | `alphaeonSDKIframe`                        | The Lightning Web Component placed on record pages                           |
+| CspTrustedSite           | `Alphaeon_Sandbox`, `Alphaeon_Production`  | Allows the browser to load `*.alphaeontest.com` / `*.alphaeon.com`           |
 
 If the deploy fails with `UNKNOWN_EXCEPTION` and no per-component errors,
 see [Troubleshooting](#troubleshooting) — that means a single bad file is
@@ -82,11 +82,12 @@ the fields are added to the layout.
 1. Setup → Quick Find → **Custom Metadata Types**.
 2. Click the **Alphaeon Config** label (the link itself, not "Manage Records").
 3. Scroll to **Page Layouts** → next to the existing layout click **Edit**.
-4. Drag the four fields from the palette into the layout:
+4. Drag the five fields from the palette into the layout:
    - Client Id
    - Client Key
    - Environment
    - Base Url
+   - Default Location Id
 5. **Save**.
 
 ### 4b. Edit the Default record
@@ -102,6 +103,11 @@ the fields are added to the layout.
      the SDK's default bridge host. See the
      [bridge-host workaround](#sandbox-bridge-host-doesnt-resolve) if you
      hit "Bridge boot timed out" in the sandbox.
+   - **Default Location Id** — optional. The numeric Alphaeon location ID
+     (e.g. `5366`) to use when a record has no mapped `locationId` (see
+     [Location ID](#location-id)). Set it for testing, or when the practice
+     has a single location and you don't want to store the ID on every
+     record. Leave blank to require a mapped value on every record.
 4. **Save**.
 
 > Rotating credentials later? Just edit this record — no redeploy needed.
@@ -121,7 +127,7 @@ the fields are added to the layout.
 >    initial `sf project deploy start`, then restore the line.
 > 2. **Create the record manually in Setup** before any deploys — Setup →
 >    Custom Metadata Types → next to **Alphaeon Config** click **Manage
->    Records** → **New** → name it `Default`, then fill in the four fields
+>    Records** → **New** → name it `Default`, then fill in the fields
 >    (after adding them to the page layout — see step 4a).
 >
 > The `.forceignore` only excludes the `Default` record. New configs you
@@ -138,22 +144,22 @@ to a given placement. Defaults that ship on the `Default` config:
 
 **Account placements** (SObject Type = `Account`):
 
-| Source                       | Target (SDK property)         | Transform     | Priority |
-| ---------------------------- | ----------------------------- | ------------- | -------- |
-| `Account.Phone`              | `mobilePhone` (customerData)  | `digits_only` | 10       |
-| `Account.BillingPostalCode`  | `zip` (customerData, primary) | `none`        | 10       |
-| `Account.ShippingPostalCode` | `zip` (customerData, fallback)| `none`        | 20       |
-| `Account.Name`               | `locationName` (practiceData) | `none`        | 10       |
+| Source                       | Target (SDK property)          | Transform     | Priority |
+| ---------------------------- | ------------------------------ | ------------- | -------- |
+| `Account.Phone`              | `mobilePhone` (customerData)   | `digits_only` | 10       |
+| `Account.BillingPostalCode`  | `zip` (customerData, primary)  | `none`        | 10       |
+| `Account.ShippingPostalCode` | `zip` (customerData, fallback) | `none`        | 20       |
+| `Account.Name`               | `locationName` (practiceData)  | `none`        | 10       |
 
 **Contact placements** (SObject Type = `Contact`):
 
-| Source                       | Target (SDK property)          | Transform        | Priority |
-| ---------------------------- | ------------------------------ | ---------------- | -------- |
-| `Contact.MobilePhone`        | `mobilePhone` (primary)        | `digits_only`    | 10       |
-| `Contact.Phone`              | `mobilePhone` (fallback)       | `digits_only`    | 20       |
-| `Contact.MailingPostalCode`  | `zip` (customerData)           | `first_5_digits` | 10       |
-| `Contact.FirstName`          | `firstName` (customerData)     | `none`           | 10       |
-| `Contact.LastName`           | `lastName` (customerData)      | `none`           | 10       |
+| Source                      | Target (SDK property)      | Transform        | Priority |
+| --------------------------- | -------------------------- | ---------------- | -------- |
+| `Contact.MobilePhone`       | `mobilePhone` (primary)    | `digits_only`    | 10       |
+| `Contact.Phone`             | `mobilePhone` (fallback)   | `digits_only`    | 20       |
+| `Contact.MailingPostalCode` | `zip` (customerData)       | `first_5_digits` | 10       |
+| `Contact.FirstName`         | `firstName` (customerData) | `none`           | 10       |
+| `Contact.LastName`          | `lastName` (customerData)  | `none`           | 10       |
 
 > `Contact.Birthdate` isn't shipped as a default because its availability
 > varies by org (FLS, deletion, custom replacements). Add a mapping for
@@ -186,20 +192,38 @@ To add a mapping (e.g., your org stores SSN's last four in
 
 Available transforms:
 
-| Transform        | Effect                                                                                  | Example                              |
-| ---------------- | --------------------------------------------------------------------------------------- | ------------------------------------ |
-| `none`           | pass-through                                                                            | `Acme` → `Acme`                      |
-| `digits_only`    | strip every non-digit character                                                         | `(555) 123-4567` → `5551234567`      |
-| `last_4_digits`  | strip non-digits, keep the last four (SSN)                                              | `123-45-6789` → `6789`               |
-| `first_5_digits` | strip non-digits, keep the first five (zip+4 → zip)                                     | `94110-1234` → `94110`               |
-| `first_word`     | first whitespace-delimited token of the trimmed value                                   | `John Quincy Adams` → `John`         |
-| `last_word`      | last whitespace-delimited token of the trimmed value                                    | `John Quincy Adams` → `Adams`        |
-| `lowercase`      | lowercase the whole string                                                              | `Acme` → `acme`                      |
-| `uppercase`      | uppercase the whole string                                                              | `Acme` → `ACME`                      |
-| `trim`           | remove leading/trailing whitespace                                                      | `  Acme  ` → `Acme`                  |
+| Transform        | Effect                                                | Example                         |
+| ---------------- | ----------------------------------------------------- | ------------------------------- |
+| `none`           | pass-through                                          | `Acme` → `Acme`                 |
+| `digits_only`    | strip every non-digit character                       | `(555) 123-4567` → `5551234567` |
+| `last_4_digits`  | strip non-digits, keep the last four (SSN)            | `123-45-6789` → `6789`          |
+| `first_5_digits` | strip non-digits, keep the first five (zip+4 → zip)   | `94110-1234` → `94110`          |
+| `first_word`     | first whitespace-delimited token of the trimmed value | `John Quincy Adams` → `John`    |
+| `last_word`      | last whitespace-delimited token of the trimmed value  | `John Quincy Adams` → `Adams`   |
+| `lowercase`      | lowercase the whole string                            | `Acme` → `acme`                 |
+| `uppercase`      | uppercase the whole string                            | `Acme` → `ACME`                 |
+| `trim`           | remove leading/trailing whitespace                    | `  Acme  ` → `Acme`             |
 
 Available target fields: `mobilePhone`, `zip`, `last4Ssn`, `dateOfBirth`,
 `firstName`, `lastName`, `locationName`, `locationId`.
+
+#### Location ID
+
+Every render needs a numeric Alphaeon location ID (`practiceData.locationId`),
+issued by Alphaeon and linked to your Client Id. No default mapping ships for
+it. The LWC resolves it per record:
+
+1. A `locationId` field mapping for the placement's SObject, if the record's
+   source field has a value. Mappings are per SObject: an `Account` mapping
+   does not apply to a `Contact` placement.
+2. Otherwise, the config's **Default Location Id** (step 4b).
+
+If neither yields a positive whole number, the component doesn't load the SDK
+and shows **"No Alphaeon location ID is configured for this record."** A mapped
+value that isn't numeric (e.g. `LOC-3947`) is treated as an error, not
+replaced by the default, so a patient is never attributed to the wrong
+practice by accident. Use the `digits_only` or `trim` transform if the source
+field may contain formatting.
 
 > The LWC supports `Account` and `Contact` placements today. To extend to
 > other SObjects (Lead, Opportunity, custom objects), add the SObject to
@@ -313,6 +337,16 @@ The Apex class and Visualforce page deploy together because they reference
 each other (`Page.AlphaeonSDK` in Apex, `controller="AlphaeonSDKController"`
 in VF).
 
+### "No Alphaeon location ID is configured for this record."
+
+The record has no usable location ID. Either add a `locationId` mapping for
+this SObject and fill in its source field on the record, or set **Default
+Location Id** on the config record. The value must be a positive whole number.
+See [Location ID](#location-id).
+
+Before this check existed, a missing ID reached the Alphaeon API as location
+`0` and failed with "Partner does not have access to this location".
+
 ### Component shows but the iframe area is blank
 
 Most likely the running user's profile doesn't have access to the
@@ -358,6 +392,7 @@ and toast layer sit higher. If conflict arises during the SDK flow, edit
 ### `Refused to frame …` in the console
 
 A CSP Trusted Site is missing or the host isn't covered. Either:
+
 - Add a CSP Trusted Site for the missing host (Setup → CSP Trusted Sites
   → New), or
 - If you have a custom **Base Url** pointing at a non-`alphaeon[test].com`
@@ -376,13 +411,13 @@ on browsers with aggressive blocking.
 
 ## File reference
 
-| File                                                                          | Purpose                                                              |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `force-app/main/default/lwc/alphaeonSDKIframe/`                               | The LWC; placed on record pages via App Builder                      |
-| `force-app/main/default/pages/AlphaeonSDK.page`                               | Visualforce page that loads the Alphaeon SDK script and brokers events|
-| `force-app/main/default/classes/AlphaeonSDKController.cls`                    | Reads the metadata record server-side; exposes a non-secret view to LWC |
-| `force-app/main/default/objects/Alphaeon_Config__mdt/`                        | Custom metadata type definition (object + 4 fields)                  |
-| `force-app/main/default/objects/Alphaeon_Field_Mapping__mdt/`                 | Custom metadata type for SObject → SDK field mappings                |
-| `force-app/main/default/customMetadata/Alphaeon_Config.Default.md-meta.xml`   | Default config record (placeholder credentials)                      |
-| `force-app/main/default/customMetadata/Alphaeon_Field_Mapping.Default_*.md-meta.xml` | Default field mapping records (Phone, Name, BillingZip, ShippingZip) |
-| `force-app/main/default/cspTrustedSites/Alphaeon_*.cspTrustedSite-meta.xml`   | CSP whitelist entries for Alphaeon hosts                             |
+| File                                                                                 | Purpose                                                                 |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| `force-app/main/default/lwc/alphaeonSDKIframe/`                                      | The LWC; placed on record pages via App Builder                         |
+| `force-app/main/default/pages/AlphaeonSDK.page`                                      | Visualforce page that loads the Alphaeon SDK script and brokers events  |
+| `force-app/main/default/classes/AlphaeonSDKController.cls`                           | Reads the metadata record server-side; exposes a non-secret view to LWC |
+| `force-app/main/default/objects/Alphaeon_Config__mdt/`                               | Custom metadata type definition (object + 5 fields)                     |
+| `force-app/main/default/objects/Alphaeon_Field_Mapping__mdt/`                        | Custom metadata type for SObject → SDK field mappings                   |
+| `force-app/main/default/customMetadata/Alphaeon_Config.Default.md-meta.xml`          | Default config record (placeholder credentials)                         |
+| `force-app/main/default/customMetadata/Alphaeon_Field_Mapping.Default_*.md-meta.xml` | Default field mapping records (Phone, Name, BillingZip, ShippingZip)    |
+| `force-app/main/default/cspTrustedSites/Alphaeon_*.cspTrustedSite-meta.xml`          | CSP whitelist entries for Alphaeon hosts                                |

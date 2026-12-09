@@ -22,4 +22,8 @@
         <field>Base_Url__c</field>
         <value xsi:nil="true" />
     </values>
+    <values>
+        <field>Default_Location_Id__c</field>
+        <value xsi:nil="true" />
+    </values>
 </CustomMetadata>

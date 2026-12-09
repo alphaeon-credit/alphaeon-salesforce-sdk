@@ -54,13 +54,63 @@ function flushPromises() {
   return Promise.resolve();
 }
 
-function emitConfig(mappings = DEFAULT_MAPPINGS) {
+// Most tests exercise other behavior, so they get a valid default location
+// unless they pass `defaultLocationId` explicitly (null = none configured).
+function emitConfig(mappings = DEFAULT_MAPPINGS, defaultLocationId = "5366") {
   getClientConfig.emit({
     clientId: "abc",
     environment: "sandbox",
     configured: true,
+    defaultLocationId,
     mappings
   });
+}
+
+const VF_ORIGIN = "https://example--c.vf.force.com";
+
+/** Fakes the VF iframe's ready handshake; returns the postMessage spy. */
+async function handshake(element) {
+  const iframe = element.shadowRoot.querySelector("iframe");
+  const postSpy = jest.fn();
+  Object.defineProperty(iframe, "contentWindow", {
+    value: { postMessage: postSpy },
+    configurable: true
+  });
+  const readyEvent = new MessageEvent("message", {
+    data: { source: "alphaeon-vf", type: "alphaeon:ready" },
+    origin: VF_ORIGIN
+  });
+  Object.defineProperty(readyEvent, "source", {
+    value: iframe.contentWindow,
+    configurable: true
+  });
+  window.dispatchEvent(readyEvent);
+  await flushPromises();
+  return postSpy;
+}
+
+const LOCATION_MAPPING = {
+  sObjectName: "Account",
+  sourceField: "Alphaeon_Location_Id__c",
+  targetField: "locationId",
+  transformName: "none"
+};
+
+async function mountAccount(mappings, defaultLocationId, fields) {
+  const element = createElement("c-alphaeon-s-d-k-iframe", {
+    is: AlphaeonSDKIframe
+  });
+  element.recordId = "001000000000001AAA";
+  document.body.appendChild(element);
+  emitConfig(mappings, defaultLocationId);
+  await flushPromises();
+  getRecord.emit({ apiName: "Account", fields });
+  await flushPromises();
+  return element;
+}
+
+function missingLocationNotice(element) {
+  return element.shadowRoot.querySelector('[data-id="missing-location"]');
 }
 
 describe("c-alphaeon-s-d-k-iframe", () => {
@@ -478,5 +528,97 @@ describe("c-alphaeon-s-d-k-iframe", () => {
     const [message] = postSpy.mock.calls[0];
     expect(message.payload.customerData.zip).toBe("94110");
     expect(message.payload.customerData.mobilePhone).toBeUndefined();
+  });
+
+  describe("locationId resolution", () => {
+    it("uses the config default when the record has no mapped locationId", async () => {
+      const element = await mountAccount(DEFAULT_MAPPINGS, "5366", {
+        Name: { value: "Acme" },
+        Phone: { value: "5551234567" }
+      });
+
+      const postSpy = await handshake(element);
+
+      expect(postSpy).toHaveBeenCalledTimes(1);
+      expect(postSpy.mock.calls[0][0].payload.practiceData.locationId).toBe(
+        "5366"
+      );
+      expect(missingLocationNotice(element)).toBeNull();
+    });
+
+    it("prefers the mapped locationId over the default, trimming whitespace", async () => {
+      const element = await mountAccount([LOCATION_MAPPING], "5366", {
+        Alphaeon_Location_Id__c: { value: " 3947 " }
+      });
+
+      const postSpy = await handshake(element);
+
+      expect(postSpy.mock.calls[0][0].payload.practiceData.locationId).toBe(
+        "3947"
+      );
+    });
+
+    it("falls back to the default when the mapped field is empty on this record", async () => {
+      const element = await mountAccount([LOCATION_MAPPING], "5366", {
+        Alphaeon_Location_Id__c: { value: null }
+      });
+
+      const postSpy = await handshake(element);
+
+      expect(postSpy.mock.calls[0][0].payload.practiceData.locationId).toBe(
+        "5366"
+      );
+    });
+
+    it("skips rendering when there is no mapped value and no default", async () => {
+      const element = await mountAccount(DEFAULT_MAPPINGS, null, {
+        Name: { value: "Acme" }
+      });
+
+      expect(element.shadowRoot.querySelector("iframe")).toBeNull();
+      expect(missingLocationNotice(element).textContent).toBe(
+        "No Alphaeon location ID is configured for this record."
+      );
+    });
+
+    it("does not fall back to the default when the mapped value is non-numeric", async () => {
+      const element = await mountAccount([LOCATION_MAPPING], "5366", {
+        Alphaeon_Location_Id__c: { value: "LOC-3947" }
+      });
+
+      expect(element.shadowRoot.querySelector("iframe")).toBeNull();
+      expect(missingLocationNotice(element)).not.toBeNull();
+    });
+
+    it.each(["LOC-5678", "0", "12.5", "-3"])(
+      "rejects an invalid default location id (%s)",
+      async (bad) => {
+        const element = await mountAccount(DEFAULT_MAPPINGS, bad, {
+          Name: { value: "Acme" }
+        });
+
+        expect(element.shadowRoot.querySelector("iframe")).toBeNull();
+        expect(missingLocationNotice(element)).not.toBeNull();
+      }
+    );
+
+    it("restores the iframe once a record with a valid location loads", async () => {
+      const element = await mountAccount([LOCATION_MAPPING], null, {
+        Alphaeon_Location_Id__c: { value: null }
+      });
+      expect(element.shadowRoot.querySelector("iframe")).toBeNull();
+
+      getRecord.emit({
+        apiName: "Account",
+        fields: { Alphaeon_Location_Id__c: { value: "3947" } }
+      });
+      await flushPromises();
+
+      expect(missingLocationNotice(element)).toBeNull();
+      const postSpy = await handshake(element);
+      expect(postSpy.mock.calls[0][0].payload.practiceData.locationId).toBe(
+        "3947"
+      );
+    });
   });
 });
