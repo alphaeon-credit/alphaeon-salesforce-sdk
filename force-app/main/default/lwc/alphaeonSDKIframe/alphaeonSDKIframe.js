@@ -5,6 +5,40 @@ import getClientConfig from "@salesforce/apex/AlphaeonSDKController.getClientCon
 const VF_PATH = "/apex/AlphaeonSDK";
 
 const PRACTICE_TARGETS = new Set(["locationName", "locationId"]);
+const TXN_TARGETS = new Set(["amount", "description", "clientTxnIdentifier"]);
+
+const MISSING_AMOUNT_MESSAGE =
+  "No transaction amount is available for this record.";
+
+// txnData.amount is a number in dollars; the SDK honors two decimals and asks
+// integrators to round, so normalize here. Anything non-positive or
+// non-numeric is dropped so it can't reach checkout as a bogus amount.
+function normalizeAmount(raw) {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  if (s === "") return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.round(n * 100) / 100;
+}
+
+/**
+ * Reads a (possibly relationship-spanning) field from a UI API record.
+ * "Phone" reads fields.Phone; "Account.Location__r.Code__c" walks
+ * fields.Account.value.fields.Location__r.value.fields.Code__c. Returns null
+ * when any hop is missing or the lookup is empty.
+ */
+function readFieldPath(record, path) {
+  const segments = String(path).split(".");
+  let node = record;
+  for (let i = 0; i < segments.length; i++) {
+    const cell = node && node.fields ? node.fields[segments[i]] : null;
+    if (!cell) return null;
+    if (i === segments.length - 1) return cell.value;
+    node = cell.value;
+  }
+  return null;
+}
 
 // Alphaeon location IDs are positive integers. The embed modal coerces
 // anything else with `Number(id) || 0`, and the API then rejects location 0
@@ -82,6 +116,17 @@ export default class AlphaeonSDKIframe extends LightningElement {
     this._rebuildFieldList();
   }
 
+  /** Auto-populated on a Lightning record page with the page's SObject API
+   *  name, so any object (e.g. fw2__Invoice__c) works without metadata edits. */
+  @api
+  get objectApiName() {
+    return this._objectApiName;
+  }
+  set objectApiName(v) {
+    this._objectApiName = v;
+    this._rebuildFieldList();
+  }
+
   /** Which SDK component to render. */
   @api componentType = "customer_status:merchant:badge";
 
@@ -91,8 +136,9 @@ export default class AlphaeonSDKIframe extends LightningElement {
   /** Optional per-placement environment override ('sandbox' | 'production'). */
   @api environmentOverride;
 
-  /** SObject this placement targets (Account, Contact). Drives which mapping
-   *  records apply and which fields the LWC fetches. */
+  /** Fallback SObject API name for placements where the page doesn't supply
+   *  objectApiName. Drives which mapping records apply and which fields the
+   *  LWC fetches. */
   @api sobjectType = "Account";
 
   /** iframe height in pixels. */
@@ -104,8 +150,10 @@ export default class AlphaeonSDKIframe extends LightningElement {
   notConfigured = false;
   overlayActive = false;
   locationMissing = false;
+  amountMissing = false;
 
   _recordId;
+  _objectApiName;
   _mappings = [];
   _defaultLocationId = null;
   _accountFields = [];
@@ -113,11 +161,16 @@ export default class AlphaeonSDKIframe extends LightningElement {
   _pendingPayload = null;
   _onMessage;
 
-  /** Effective SObject for this placement: prefer the recordId's prefix-derived
-   *  type (always correct when present), falling back to the @api property for
+  /** Effective SObject for this placement: the record page's objectApiName,
+   *  then the recordId's prefix-derived type, then the @api property for
    *  AppPage/HomePage placements or unrecognized prefixes. */
   get resolvedSobjectType() {
-    return sobjectFromRecordId(this._recordId) || this.sobjectType || "Account";
+    return (
+      this._objectApiName ||
+      sobjectFromRecordId(this._recordId) ||
+      this.sobjectType ||
+      "Account"
+    );
   }
 
   _rebuildFieldList() {
@@ -214,10 +267,19 @@ export default class AlphaeonSDKIframe extends LightningElement {
     return MISSING_LOCATION_MESSAGE;
   }
 
-  /** The SDK iframe is only mounted while we have a usable location ID; a
-   *  record without one tears it down so no stale registration survives. */
+  get missingAmountMessage() {
+    return MISSING_AMOUNT_MESSAGE;
+  }
+
+  /** The SDK iframe is only mounted while the payload is usable (a valid
+   *  location ID, plus an amount for checkout); otherwise it's torn down so
+   *  no stale registration survives. */
   get showFrame() {
-    return !this.locationMissing;
+    return !this.locationMissing && !this.amountMissing;
+  }
+
+  get isCheckout() {
+    return String(this.componentType || "").startsWith("checkout:");
   }
 
   // --- Messaging -------------------------------------------------------------
@@ -270,13 +332,17 @@ export default class AlphaeonSDKIframe extends LightningElement {
     if (!payload) {
       return;
     }
-    if (!LOCATION_ID_PATTERN.test(payload.practiceData.locationId || "")) {
-      this.locationMissing = true;
+    this.locationMissing = !LOCATION_ID_PATTERN.test(
+      payload.practiceData.locationId || ""
+    );
+    // The SDK requires txnData.amount for checkout:* components.
+    this.amountMissing =
+      this.isCheckout && !(payload.txnData && payload.txnData.amount != null);
+    if (this.locationMissing || this.amountMissing) {
       this.overlayActive = false;
       this._pendingPayload = null;
       return;
     }
-    this.locationMissing = false;
     const frame = this.template.querySelector("iframe");
     if (frame && frame.contentWindow && this._vfOrigin) {
       frame.contentWindow.postMessage(
@@ -296,23 +362,23 @@ export default class AlphaeonSDKIframe extends LightningElement {
     }
     const customerData = {};
     const practiceData = {};
+    const txnData = {};
 
     const sob = this.resolvedSobjectType.toLowerCase();
     for (const m of this._mappings) {
       if ((m.sObjectName || "").toLowerCase() !== sob) continue;
       const target = m.targetField;
       if (!target || !m.sourceField) continue;
-      const cell =
-        this.account.fields && this.account.fields[m.sourceField]
-          ? this.account.fields[m.sourceField]
-          : null;
-      const raw = cell ? cell.value : null;
+      const raw = readFieldPath(this.account, m.sourceField);
       if (raw == null || raw === "") continue;
-      const value = applyTransform(raw, m.transformName);
+      let value = applyTransform(raw, m.transformName);
+      if (target === "amount") value = normalizeAmount(value);
       if (value == null || value === "") continue;
       // First non-empty mapping for a given target wins, so an ordered chain
       // like Billing-then-Shipping postal code degrades gracefully.
-      const bucket = PRACTICE_TARGETS.has(target) ? practiceData : customerData;
+      let bucket = customerData;
+      if (PRACTICE_TARGETS.has(target)) bucket = practiceData;
+      else if (TXN_TARGETS.has(target)) bucket = txnData;
       if (bucket[target] == null || bucket[target] === "") {
         bucket[target] = value;
       }
@@ -330,11 +396,17 @@ export default class AlphaeonSDKIframe extends LightningElement {
       delete practiceData.locationId;
     }
 
-    return {
+    const payload = {
       componentType: this.componentType,
       customerData,
       practiceData
     };
+    // txnData is required for checkout:* and ignored by customer_status:*, so
+    // only send it when something was mapped.
+    if (Object.keys(txnData).length > 0) {
+      payload.txnData = txnData;
+    }
+    return payload;
   }
 
   // --- Utils -----------------------------------------------------------------

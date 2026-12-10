@@ -48,6 +48,21 @@
                 <default>false</default>
                 <label>locationId (practiceData)</label>
             </value>
+            <value>
+                <fullName>amount</fullName>
+                <default>false</default>
+                <label>amount (txnData)</label>
+            </value>
+            <value>
+                <fullName>description</fullName>
+                <default>false</default>
+                <label>description (txnData)</label>
+            </value>
+            <value>
+                <fullName>clientTxnIdentifier</fullName>
+                <default>false</default>
+                <label>clientTxnIdentifier (txnData)</label>
+            </value>
         </valueSetDefinition>
     </valueSet>
 </CustomField>

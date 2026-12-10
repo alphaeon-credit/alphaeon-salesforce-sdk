@@ -67,9 +67,8 @@
         name="sobjectType"
         type="String"
         label="SObject Type"
-        datasource="Account,Contact"
         default="Account"
-        description="The record type this placement sits on. Selects which Alphaeon Field Mapping records apply."
+        description="Optional fallback. On a record page the component uses the page's object automatically; this is only used if that is unavailable."
       />
             <property
         name="iframeHeight"
@@ -78,10 +77,6 @@
         default="50"
         description="Height of the embedded SDK iframe in pixels."
       />
-            <objects>
-                <object>Account</object>
-                <object>Contact</object>
-            </objects>
         </targetConfig>
     </targetConfigs>
 </LightningComponentBundle>

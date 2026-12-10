@@ -621,4 +621,189 @@ describe("c-alphaeon-s-d-k-iframe", () => {
       );
     });
   });
+
+  describe("other objects and relationship paths", () => {
+    const INVOICE = "fw2__Invoice__c";
+    const LOCATION_PATH =
+      "fw2__Opportunity__r.Account.Location__r.Alphaeon_Location_ID__c";
+
+    // UI API nests spanned fields: each relationship hop is a cell whose
+    // value is itself a record with its own `fields`.
+    function invoiceRecord(locationId, extraFields = {}) {
+      return {
+        apiName: INVOICE,
+        fields: {
+          fw2__Opportunity__r: {
+            value: {
+              apiName: "Opportunity",
+              fields: {
+                Account: {
+                  value: {
+                    apiName: "Account",
+                    fields: {
+                      Location__r: {
+                        value: {
+                          apiName: "Location__c",
+                          fields: {
+                            Alphaeon_Location_ID__c: { value: locationId }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          ...extraFields
+        }
+      };
+    }
+
+    async function mountInvoice(mappings, record, opts = {}) {
+      const element = createElement("c-alphaeon-s-d-k-iframe", {
+        is: AlphaeonSDKIframe
+      });
+      element.recordId = "a0X000000000001AAA";
+      element.objectApiName = INVOICE;
+      if (opts.componentType) element.componentType = opts.componentType;
+      document.body.appendChild(element);
+      emitConfig(mappings, opts.defaultLocationId ?? null);
+      await flushPromises();
+      getRecord.emit(record);
+      await flushPromises();
+      return element;
+    }
+
+    const PATH_MAPPING = {
+      sObjectName: INVOICE,
+      sourceField: LOCATION_PATH,
+      targetField: "locationId",
+      transformName: "none"
+    };
+
+    it("requests relationship paths qualified by the page's object", async () => {
+      await mountInvoice([PATH_MAPPING], invoiceRecord("3947"));
+
+      expect(getRecord.getLastConfig().optionalFields).toEqual([
+        `${INVOICE}.${LOCATION_PATH}`
+      ]);
+    });
+
+    it("resolves a multi-hop relationship path into the payload", async () => {
+      const element = await mountInvoice([PATH_MAPPING], invoiceRecord("3947"));
+
+      const postSpy = await handshake(element);
+      expect(postSpy.mock.calls[0][0].payload.practiceData.locationId).toBe(
+        "3947"
+      );
+    });
+
+    it("treats an empty lookup along the path as no value", async () => {
+      const element = await mountInvoice(
+        [PATH_MAPPING],
+        {
+          apiName: INVOICE,
+          fields: { fw2__Opportunity__r: { value: null } }
+        },
+        { defaultLocationId: "5366" }
+      );
+
+      const postSpy = await handshake(element);
+      expect(postSpy.mock.calls[0][0].payload.practiceData.locationId).toBe(
+        "5366"
+      );
+    });
+
+    it("prefers objectApiName over the recordId prefix and sobjectType", async () => {
+      const element = createElement("c-alphaeon-s-d-k-iframe", {
+        is: AlphaeonSDKIframe
+      });
+      element.recordId = "001000000000001AAA";
+      element.objectApiName = INVOICE;
+      element.sobjectType = "Contact";
+      document.body.appendChild(element);
+      emitConfig([...DEFAULT_MAPPINGS, PATH_MAPPING], null);
+      await flushPromises();
+
+      expect(getRecord.getLastConfig().optionalFields).toEqual([
+        `${INVOICE}.${LOCATION_PATH}`
+      ]);
+    });
+
+    describe("txnData for checkout", () => {
+      const TXN_MAPPINGS = [
+        PATH_MAPPING,
+        {
+          sObjectName: INVOICE,
+          sourceField: "fw2__Total__c",
+          targetField: "amount",
+          transformName: "none"
+        },
+        {
+          sObjectName: INVOICE,
+          sourceField: "Name",
+          targetField: "clientTxnIdentifier",
+          transformName: "none"
+        },
+        {
+          sObjectName: INVOICE,
+          sourceField: "fw2__Description__c",
+          targetField: "description",
+          transformName: "none"
+        }
+      ];
+
+      function missingAmountNotice(element) {
+        return element.shadowRoot.querySelector('[data-id="missing-amount"]');
+      }
+
+      it("maps amount (rounded to cents), description and clientTxnIdentifier", async () => {
+        const element = await mountInvoice(
+          TXN_MAPPINGS,
+          invoiceRecord("3947", {
+            fw2__Total__c: { value: 1500.456 },
+            Name: { value: "INV-0042" },
+            fw2__Description__c: { value: "Lens Replacement" }
+          }),
+          { componentType: "checkout:merchant:button" }
+        );
+
+        const postSpy = await handshake(element);
+        expect(postSpy.mock.calls[0][0].payload.txnData).toEqual({
+          amount: 1500.46,
+          clientTxnIdentifier: "INV-0042",
+          description: "Lens Replacement"
+        });
+        expect(missingAmountNotice(element)).toBeNull();
+      });
+
+      it.each([null, 0, -5, "abc"])(
+        "blocks checkout when the amount is missing or invalid (%s)",
+        async (bad) => {
+          const element = await mountInvoice(
+            TXN_MAPPINGS,
+            invoiceRecord("3947", { fw2__Total__c: { value: bad } }),
+            { componentType: "checkout:merchant:button" }
+          );
+
+          expect(element.shadowRoot.querySelector("iframe")).toBeNull();
+          expect(missingAmountNotice(element).textContent).toBe(
+            "No transaction amount is available for this record."
+          );
+        }
+      );
+
+      it("omits txnData and doesn't require an amount for status components", async () => {
+        const element = await mountInvoice(
+          [PATH_MAPPING],
+          invoiceRecord("3947")
+        );
+
+        const postSpy = await handshake(element);
+        expect(postSpy.mock.calls[0][0].payload.txnData).toBeUndefined();
+        expect(missingAmountNotice(element)).toBeNull();
+      });
+    });
+  });
 });

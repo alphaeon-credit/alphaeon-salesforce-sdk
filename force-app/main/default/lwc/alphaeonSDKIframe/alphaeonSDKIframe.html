@@ -31,6 +31,15 @@
         </div>
       </template>
 
+      <template lwc:if={amountMissing}>
+        <div
+          class="slds-text-color_error slds-text-body_small slds-p-bottom_x-small"
+          data-id="missing-amount"
+        >
+          {missingAmountMessage}
+        </div>
+      </template>
+
       <template lwc:if={showFrame}>
         <iframe
           title="Alphaeon SDK"
