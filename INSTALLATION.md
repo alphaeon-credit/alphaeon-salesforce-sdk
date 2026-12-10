@@ -138,9 +138,9 @@ the fields are added to the layout.
 
 The LWC's payload is driven by `Alphaeon_Field_Mapping__mdt` records, so you
 can wire up custom fields (mobile, SSN last-4, DOB, location id) without
-touching code. Each mapping is scoped to one SObject; the LWC's
-**SObject Type** property (set in App Builder) selects which mappings apply
-to a given placement. Defaults that ship on the `Default` config:
+touching code. Each mapping is scoped to one SObject; on a record page the
+LWC uses the page's object to select which mappings apply. Defaults that
+ship on the `Default` config:
 
 **Account placements** (SObject Type = `Account`):
 
@@ -180,7 +180,8 @@ To add a mapping (e.g., your org stores SSN's last four in
    - **Label** / **Name**: anything (e.g. `Default Last4Ssn`)
    - **Alphaeon Config**: `Default`
    - **SObject**: `Account`
-   - **Source Field**: API name of the SF field, e.g. `Last4Ssn__c`
+   - **Source Field**: API name of the SF field, e.g. `Last4Ssn__c`, or a
+     relationship path (see below)
    - **Target Field**: pick `last4Ssn`
    - **Transform**: pick `last_4_digits` (strips non-digits and keeps the
      last 4 — works whether the SF field stores `1234`, `123-45-6789`, or
@@ -204,8 +205,41 @@ Available transforms:
 | `uppercase`      | uppercase the whole string                            | `Acme` → `ACME`                 |
 | `trim`           | remove leading/trailing whitespace                    | `  Acme  ` → `Acme`             |
 
-Available target fields: `mobilePhone`, `zip`, `last4Ssn`, `dateOfBirth`,
-`firstName`, `lastName`, `locationName`, `locationId`.
+Available target fields:
+
+| Target                                                                   | SDK object     |
+| ------------------------------------------------------------------------ | -------------- |
+| `mobilePhone`, `zip`, `last4Ssn`, `dateOfBirth`, `firstName`, `lastName` | `customerData` |
+| `locationName`, `locationId`                                             | `practiceData` |
+| `amount`, `description`, `clientTxnIdentifier`                           | `txnData`      |
+
+#### Relationship paths
+
+**Source Field** accepts a relationship path relative to the mapping's
+SObject, so values on related records can be mapped without formula fields.
+For example, on a `fw2__Invoice__c` mapping:
+
+```
+fw2__Opportunity__r.Account.Location__r.Alphaeon_Location_ID__c
+```
+
+Use relationship names (`__r` for custom lookups, e.g. `Account` for the
+standard Opportunity lookup), not field names (`AccountId`). If any lookup
+along the path is empty, the mapping has no value for that record and the
+next mapping (or the default location) is used. The running user needs read
+access to every object and field along the path; inaccessible fields are
+silently skipped.
+
+#### Checkout (txnData)
+
+`checkout:*` components require a transaction amount. Map a numeric field
+(e.g. `fw2__Invoice__c.fw2__Total__c`) to `amount`; the value is sent in
+dollars, rounded to two decimals. If a checkout placement has no positive
+amount, the component doesn't load the SDK and shows **"No transaction
+amount is available for this record."** `description` (shown in the checkout
+flow and on the receipt) and `clientTxnIdentifier` (your reference, echoed
+back on SDK events) are optional. `txnData` is not sent for
+`customer_status:*` components.
 
 #### Location ID
 
@@ -225,10 +259,10 @@ replaced by the default, so a patient is never attributed to the wrong
 practice by accident. Use the `digits_only` or `trim` transform if the source
 field may contain formatting.
 
-> The LWC supports `Account` and `Contact` placements today. To extend to
-> other SObjects (Lead, Opportunity, custom objects), add the SObject to
-> the `<datasource>` and `<objects>` lists in `alphaeonSDKIframe.js-meta.xml`
-> and redeploy the LWC.
+> The component can be placed on any object's record page (Lead,
+> Opportunity, custom objects such as `fw2__Invoice__c`). Create mappings
+> with **SObject** set to that object's API name; no LWC changes or
+> redeploy are needed.
 
 ---
 
@@ -250,7 +284,8 @@ renders blank.
 
 ## 6. Add the component to a Lightning page
 
-1. Open any record of a supported type — **Account** or **Contact**.
+1. Open a record of the object you want it on (e.g. **Account**,
+   **Contact**, or a custom object such as an invoice).
 2. Header → gear icon → **Edit Page**. Lightning App Builder opens.
 3. In the left **Components** panel, scroll to **Custom** and drag
    **Alphaeon SDK Iframe** onto the layout.
@@ -259,11 +294,9 @@ renders blank.
      (default), `checkout:merchant:button`, etc. See Alphaeon's SDK docs.
    - **Config Developer Name** — `Default` unless you've created a
      non-default record.
-   - **SObject Type** — `Account` or `Contact`. Hint for AppPage/HomePage
-     placements where there's no recordId. On a record page the LWC
-     auto-detects from the recordId's key-prefix (`001` → Account, `003`
-     → Contact), so this property can be left at its default on
-     Account/Contact record pages.
+   - **SObject Type** — only used where the page doesn't supply its
+     object (AppPage/HomePage placements). On a record page the LWC uses
+     the page's object automatically, so leave this at its default.
    - **Environment Override** — leave blank to use the record's
      `Environment` value; set to `sandbox` / `production` to force one.
    - **Iframe Height (px)** — `50` (default) is sized for the inline badge.
